@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>LingOrm Post 牆</title>
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#EA580C" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-top">
+      <div class="brand">
+        <span>🐱</span>
+        <h1>LingOrm Post 牆</h1>
+      </div>
+      <div class="header-actions">
+        <button class="pill-btn primary" id="btnRefresh">↻ 更新</button>
+        <button class="icon-btn" id="btnTheme" title="深色模式">🌙</button>
+        <button class="icon-btn" id="btnSettings" title="連線設定">⚙️</button>
+      </div>
+    </div>
+    <div class="meta-line">
+      <span id="statsLine">載入中...</span>
+      <span id="updatedLine"></span>
+    </div>
+  </header>
+
+  <section class="controls">
+    <input type="search" id="searchInput" class="search-box" placeholder="🔍 搜尋原文、香港中文翻譯或帳號..." />
+    <div class="chip-row" id="folderChips"></div>
+    <div class="chip-row" id="kindChips"></div>
+  </section>
+
+  <main class="feed" id="feedList"></main>
+
+  <div class="load-more-wrap">
+    <button class="pill-btn" id="btnLoadMore" style="display:none;">載入更多</button>
+  </div>
+
+  <!-- 全屏放大檢視 -->
+  <div class="lightbox" id="lightbox">
+    <img id="lightboxImg" alt="預覽圖片" />
+    <div class="lightbox-bar">
+      <button class="pill-btn" id="lbZoom">🔍 放大 / 還原</button>
+      <a class="pill-btn primary" id="lbDownload" target="_blank" rel="noopener">⬇ 下載原圖</a>
+      <button class="pill-btn" id="lbClose">✕ 關閉</button>
+    </div>
+  </div>
+
+  <!-- 連線設定 Modal -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal">
+      <h2>⚙️ Google Drive 牆連線設定</h2>
+      <div class="field">
+        <label>Google Apps Script Web App URL</label>
+        <input id="inputGasUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+      </div>
+      <div class="field">
+        <label>API Token（與 .env 及 Code.gs 一致）</label>
+        <input id="inputToken" type="password" placeholder="lingorm-secret-2026" />
+      </div>
+      <div class="modal-actions">
+        <button class="pill-btn" id="btnCancelSettings">取消</button>
+        <button class="pill-btn primary" id="btnSaveSettings">儲存並載入</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
