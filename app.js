@@ -64,7 +64,7 @@
     }
   }
 
-  function mountDesktopDrivePlayer(vbox, m, restorePosterFn) {
+  function mountDesktopDrivePlayer(vbox, m, restorePosterFn, startFullscreen = false) {
     stopActiveVideo(true);
 
     vbox.innerHTML = "";
@@ -76,10 +76,17 @@
     iframe.src = drivePreviewUrl(m.drive_file_id);
     iframe.allow = "autoplay; fullscreen";
     iframe.allowFullscreen = true;
-    wrap.appendChild(iframe);
+
+    const exitBtn = document.createElement("button");
+    exitBtn.type = "button";
+    exitBtn.className = "fs-exit-btn";
+    exitBtn.textContent = "✕ 退出全屏";
+
+    wrap.append(iframe, exitBtn);
     vbox.appendChild(wrap);
 
     let ro = null;
+    let usedNativeFs = false;
 
     function applyScale() {
       if (!wrap.isConnected) {
@@ -87,7 +94,8 @@
         return;
       }
       const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-      if (fsEl === iframe || fsEl === wrap) {
+      // 只有 iframe 本身進入瀏覽器全螢幕先取消縮放；外層 wrap 全螢幕會保留 760px 電腦版窄控制列
+      if (fsEl === iframe) {
         iframe.style.width = "100%";
         iframe.style.height = "100%";
         iframe.style.transform = "none";
@@ -96,7 +104,7 @@
       const w = wrap.clientWidth || Math.min(window.innerWidth - 28, DESKTOP_PLAYER_WIDTH);
       const h = wrap.clientHeight || 500;
       if (w > 0 && w < DESKTOP_PLAYER_WIDTH) {
-        const scale = Math.max(0.45, Math.min(1, w / DESKTOP_PLAYER_WIDTH));
+        const scale = Math.max(0.4, Math.min(1, w / DESKTOP_PLAYER_WIDTH));
         iframe.style.width = `${Math.ceil(w / scale)}px`;
         iframe.style.height = `${Math.ceil(h / scale)}px`;
         iframe.style.transform = `scale(${scale})`;
@@ -108,9 +116,54 @@
       }
     }
 
-    function onFsChange() {
+    async function enterCustomFullscreen() {
+      if (!wrap.isConnected) return;
+      wrap.classList.add("is-fullscreen");
+      document.body.classList.add("no-scroll");
+      usedNativeFs = false;
+      const reqFs = wrap.requestFullscreen || wrap.webkitRequestFullscreen;
+      if (typeof reqFs === "function") {
+        try {
+          await reqFs.call(wrap);
+          usedNativeFs = true;
+        } catch (_) {
+          // 瀏覽器不允許原生全螢幕時，自動保留 CSS 滿版覆蓋
+        }
+      }
       applyScale();
       setTimeout(applyScale, 150);
+    }
+
+    function exitCustomFullscreen() {
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fsEl === wrap) {
+        const exitFs = document.exitFullscreen || document.webkitExitFullscreen;
+        if (typeof exitFs === "function") {
+          try { exitFs.call(document); } catch (_) {}
+        }
+      }
+      usedNativeFs = false;
+      wrap.classList.remove("is-fullscreen");
+      document.body.classList.remove("no-scroll");
+      applyScale();
+      setTimeout(applyScale, 150);
+    }
+
+    function onFsChange() {
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (usedNativeFs && fsEl !== wrap) {
+        usedNativeFs = false;
+        wrap.classList.remove("is-fullscreen");
+        document.body.classList.remove("no-scroll");
+      }
+      applyScale();
+      setTimeout(applyScale, 150);
+    }
+
+    function onKeyDown(e) {
+      if (e.key === "Escape" && wrap.classList.contains("is-fullscreen")) {
+        exitCustomFullscreen();
+      }
     }
 
     function cleanupListeners() {
@@ -121,7 +174,11 @@
       window.removeEventListener("resize", applyScale);
       document.removeEventListener("fullscreenchange", onFsChange);
       document.removeEventListener("webkitfullscreenchange", onFsChange);
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.classList.remove("no-scroll");
     }
+
+    exitBtn.onclick = exitCustomFullscreen;
 
     if (typeof ResizeObserver !== "undefined") {
       ro = new ResizeObserver(applyScale);
@@ -130,16 +187,29 @@
     window.addEventListener("resize", applyScale);
     document.addEventListener("fullscreenchange", onFsChange);
     document.addEventListener("webkitfullscreenchange", onFsChange);
+    document.addEventListener("keydown", onKeyDown);
 
     applyScale();
     requestAnimationFrame(applyScale);
 
+    const controller = {
+      enterFullscreen: enterCustomFullscreen,
+      exitFullscreen: exitCustomFullscreen,
+    };
+
     activeVideoCleanup = (shouldRestore) => {
+      exitCustomFullscreen();
       cleanupListeners();
       if (shouldRestore && vbox.isConnected && typeof restorePosterFn === "function") {
         restorePosterFn();
       }
     };
+
+    if (startFullscreen) {
+      enterCustomFullscreen();
+    }
+
+    return controller;
   }
 
   function formatHkt(isoStr) {
@@ -249,6 +319,8 @@
       stage.innerHTML = "";
       toolbar.innerHTML = "";
 
+      let openVideoFullscreen = null;
+
       if (mediaList.length > 1) {
         const counter = document.createElement("span");
         counter.className = "carousel-counter";
@@ -282,8 +354,10 @@
       } else if (m.type === "video") {
         const vbox = document.createElement("div");
         vbox.className = "video-box";
+        let playerCtrl = null;
 
         function renderPoster() {
+          playerCtrl = null;
           vbox.innerHTML = "";
           const poster = document.createElement("img");
           poster.className = "video-poster";
@@ -294,9 +368,19 @@
           const overlay = document.createElement("div");
           overlay.className = "play-overlay";
           overlay.innerHTML = `<div class="play-circle">▶</div>`;
-          overlay.onclick = () => mountDesktopDrivePlayer(vbox, m, renderPoster);
+          overlay.onclick = () => {
+            playerCtrl = mountDesktopDrivePlayer(vbox, m, renderPoster, false);
+          };
           vbox.append(poster, overlay);
         }
+
+        openVideoFullscreen = () => {
+          if (playerCtrl) {
+            playerCtrl.enterFullscreen();
+          } else {
+            playerCtrl = mountDesktopDrivePlayer(vbox, m, renderPoster, true);
+          }
+        };
 
         renderPoster();
         stage.appendChild(vbox);
@@ -319,6 +403,16 @@
       if (m.drive_file_id) {
         const links = document.createElement("div");
         links.className = "dl-links";
+
+        if (m.type === "video" && openVideoFullscreen) {
+          const fsBtn = document.createElement("button");
+          fsBtn.type = "button";
+          fsBtn.className = "dl-btn secondary";
+          fsBtn.textContent = "⛶ 全屏";
+          fsBtn.onclick = openVideoFullscreen;
+          links.appendChild(fsBtn);
+        }
+
         const openA = document.createElement("a");
         openA.className = "dl-btn secondary";
         openA.href = driveViewUrl(m.drive_file_id);
