@@ -3,6 +3,7 @@
   const LS_TOKEN = "lingorm_wall_api_token";
   const LS_THEME = "lingorm_wall_theme";
   const PAGE_SIZE = 25;
+  const DESKTOP_PLAYER_WIDTH = 760;
 
   const FOLDERS = [
     "all",
@@ -31,6 +32,7 @@
   let activeKind = "all";
   let searchQuery = "";
   let lbZoomed = false;
+  let activeVideoCleanup = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -46,14 +48,6 @@
     return `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/preview`;
   }
 
-  function driveDirectVideoUrls(fileId) {
-    const id = encodeURIComponent(fileId);
-    return [
-      `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`,
-      `https://drive.google.com/uc?export=download&id=${id}`,
-    ];
-  }
-
   function driveDownloadUrl(fileId) {
     return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
   }
@@ -62,116 +56,90 @@
     return `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`;
   }
 
-  function pauseOtherVideos(currentVideo) {
-    document.querySelectorAll("#feedList video").forEach((v) => {
-      if (v !== currentVideo && !v.paused) {
-        try { v.pause(); } catch (_) {}
-      }
-    });
+  function stopActiveVideo(restorePoster = true) {
+    if (typeof activeVideoCleanup === "function") {
+      const fn = activeVideoCleanup;
+      activeVideoCleanup = null;
+      fn(restorePoster);
+    }
   }
 
-  function mountVideoPlayer(vbox, m) {
-    const fileId = m.drive_file_id;
-    const urls = driveDirectVideoUrls(fileId);
-    let tryIdx = 0;
-    let settled = false;
-    let fallbackTimer = null;
-
-    function clearTimer() {
-      if (fallbackTimer) {
-        clearTimeout(fallbackTimer);
-        fallbackTimer = null;
-      }
-    }
-
-    function mountDriveIframe() {
-      clearTimer();
-      if (!vbox.isConnected) return;
-      vbox.innerHTML = "";
-      vbox.style.position = "relative";
-      vbox.style.aspectRatio = "auto";
-      vbox.style.height = "520px";
-      vbox.style.minHeight = "520px";
-
-      const iframe = document.createElement("iframe");
-      iframe.className = "video-iframe";
-      iframe.style.width = "100%";
-      iframe.style.height = "100%";
-      iframe.style.border = "0";
-      iframe.style.display = "block";
-      iframe.src = drivePreviewUrl(fileId);
-      iframe.allow = "autoplay; fullscreen";
-      iframe.allowFullscreen = true;
-      vbox.appendChild(iframe);
-    }
+  function mountDesktopDrivePlayer(vbox, m, restorePosterFn) {
+    stopActiveVideo(true);
 
     vbox.innerHTML = "";
-    vbox.style.position = "relative";
-    vbox.style.background = "#000";
-    vbox.style.aspectRatio = "auto";
-    vbox.style.height = "auto";
-    vbox.style.minHeight = "260px";
+    const wrap = document.createElement("div");
+    wrap.className = "video-iframe-wrap";
 
-    const video = document.createElement("video");
-    video.className = "native-video";
-    video.controls = true;
-    video.playsInline = true;
-    video.setAttribute("playsinline", "");
-    video.setAttribute("webkit-playsinline", "");
-    video.preload = "metadata";
-    video.poster = driveThumbUrl(fileId);
-    video.style.width = "100%";
-    video.style.maxHeight = "75vh";
-    video.style.display = "block";
-    video.style.background = "#000";
-    video.style.objectFit = "contain";
+    const iframe = document.createElement("iframe");
+    iframe.className = "video-iframe-scaled";
+    iframe.src = drivePreviewUrl(m.drive_file_id);
+    iframe.allow = "autoplay; fullscreen";
+    iframe.allowFullscreen = true;
+    wrap.appendChild(iframe);
+    vbox.appendChild(wrap);
 
-    const statusBadge = document.createElement("div");
-    statusBadge.textContent = "⏳ 載入原片中...";
-    statusBadge.style.cssText =
-      "position:absolute;top:10px;left:10px;padding:4px 10px;border-radius:999px;" +
-      "background:rgba(0,0,0,0.65);color:#fff;font-size:12px;pointer-events:none;z-index:2;";
+    let ro = null;
 
-    function markReady() {
-      if (settled) return;
-      settled = true;
-      clearTimer();
-      if (statusBadge.parentNode) statusBadge.remove();
+    function applyScale() {
+      if (!wrap.isConnected) {
+        cleanupListeners();
+        return;
+      }
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fsEl === iframe || fsEl === wrap) {
+        iframe.style.width = "100%";
+        iframe.style.height = "100%";
+        iframe.style.transform = "none";
+        return;
+      }
+      const w = wrap.clientWidth || Math.min(window.innerWidth - 28, DESKTOP_PLAYER_WIDTH);
+      const h = wrap.clientHeight || 500;
+      if (w > 0 && w < DESKTOP_PLAYER_WIDTH) {
+        const scale = Math.max(0.45, Math.min(1, w / DESKTOP_PLAYER_WIDTH));
+        iframe.style.width = `${Math.ceil(w / scale)}px`;
+        iframe.style.height = `${Math.ceil(h / scale)}px`;
+        iframe.style.transform = `scale(${scale})`;
+        iframe.style.transformOrigin = "0 0";
+      } else {
+        iframe.style.width = "100%";
+        iframe.style.height = "100%";
+        iframe.style.transform = "none";
+      }
     }
 
-    video.addEventListener("loadedmetadata", markReady);
-    video.addEventListener("canplay", markReady);
-    video.addEventListener("playing", () => {
-      markReady();
-      pauseOtherVideos(video);
-    });
-    video.addEventListener("play", () => {
-      pauseOtherVideos(video);
-    });
+    function onFsChange() {
+      applyScale();
+      setTimeout(applyScale, 150);
+    }
 
-    video.addEventListener("error", () => {
-      if (settled || !vbox.isConnected) return;
-      tryIdx += 1;
-      if (tryIdx < urls.length) {
-        video.src = urls[tryIdx];
-        video.load();
-        video.play().catch(() => {});
-      } else {
-        settled = true;
-        mountDriveIframe();
+    function cleanupListeners() {
+      if (ro) {
+        try { ro.disconnect(); } catch (_) {}
+        ro = null;
       }
-    });
+      window.removeEventListener("resize", applyScale);
+      document.removeEventListener("fullscreenchange", onFsChange);
+      document.removeEventListener("webkitfullscreenchange", onFsChange);
+    }
 
-    fallbackTimer = setTimeout(() => {
-      if (!settled && vbox.isConnected) {
-        settled = true;
-        mountDriveIframe();
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(applyScale);
+      ro.observe(wrap);
+    }
+    window.addEventListener("resize", applyScale);
+    document.addEventListener("fullscreenchange", onFsChange);
+    document.addEventListener("webkitfullscreenchange", onFsChange);
+
+    applyScale();
+    requestAnimationFrame(applyScale);
+
+    activeVideoCleanup = (shouldRestore) => {
+      cleanupListeners();
+      if (shouldRestore && vbox.isConnected && typeof restorePosterFn === "function") {
+        restorePosterFn();
       }
-    }, 10000);
-
-    video.src = urls[0];
-    vbox.append(video, statusBadge);
-    video.play().catch(() => {});
+    };
   }
 
   function formatHkt(isoStr) {
@@ -314,17 +282,23 @@
       } else if (m.type === "video") {
         const vbox = document.createElement("div");
         vbox.className = "video-box";
-        const poster = document.createElement("img");
-        poster.className = "video-poster";
-        poster.loading = "lazy";
-        poster.src = driveThumbUrl(m.drive_file_id);
-        poster.alt = m.filename;
 
-        const overlay = document.createElement("div");
-        overlay.className = "play-overlay";
-        overlay.innerHTML = `<div class="play-circle">▶</div>`;
-        overlay.onclick = () => mountVideoPlayer(vbox, m);
-        vbox.append(poster, overlay);
+        function renderPoster() {
+          vbox.innerHTML = "";
+          const poster = document.createElement("img");
+          poster.className = "video-poster";
+          poster.loading = "lazy";
+          poster.src = driveThumbUrl(m.drive_file_id);
+          poster.alt = m.filename;
+
+          const overlay = document.createElement("div");
+          overlay.className = "play-overlay";
+          overlay.innerHTML = `<div class="play-circle">▶</div>`;
+          overlay.onclick = () => mountDesktopDrivePlayer(vbox, m, renderPoster);
+          vbox.append(poster, overlay);
+        }
+
+        renderPoster();
         stage.appendChild(vbox);
       } else {
         const img = document.createElement("img");
@@ -370,6 +344,7 @@
   }
 
   function renderFeed() {
+    stopActiveVideo(false);
     const list = $("feedList");
     list.innerHTML = "";
 
